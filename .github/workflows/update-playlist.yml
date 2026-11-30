@@ -1,0 +1,60 @@
+name: Mettre à jour la Fun List
+
+on:
+  push:
+    paths:
+      - playlist-source.json
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: funlist-playlist-update
+  cancel-in-progress: false
+
+jobs:
+  update-site:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Générer index.html
+        run: python scripts/update_playlist.py --json playlist-source.json --html index.html --cache .automation/cover-cache.json
+
+      - name: Contrôler le résultat
+        shell: bash
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          text = Path("index.html").read_text(encoding="utf-8")
+          cards = re.findall(r'<div class="card"\b', text)
+          if not 20 <= len(cards) <= 100:
+              raise SystemExit(f"Nombre de cartes anormal: {len(cards)}")
+          if 'data-category="OUT"' in text:
+              raise SystemExit("Une catégorie OUT a été détectée")
+          print(f"{len(cards)} cartes générées; aucun OUT")
+          PY
+          git diff --check
+
+      - name: Publier la mise à jour
+        shell: bash
+        run: |
+          git add index.html .automation/cover-cache.json
+          if git diff --cached --quiet; then
+            echo "Le site est déjà à jour."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Mise à jour automatique de la Fun List"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
